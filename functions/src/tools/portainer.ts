@@ -56,71 +56,103 @@ export class PortainerClient {
   }
 
   async getContainers(endpointId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/containers/json`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/json`);
   }
 
   async getContainer(endpointId: string, containerId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/containers/${containerId}/json`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/json`);
   }
 
   async getContainerStats(endpointId: string, containerId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/containers/${containerId}/stats?stream=false`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/stats?stream=false`);
   }
 
   async getVolumes(endpointId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/volumes`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/volumes`);
   }
 
   async getVolume(endpointId: string, volumeName: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/volumes/${volumeName}`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/volumes/${volumeName}`);
   }
 
   async getNetworks(endpointId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/networks`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/networks`);
   }
 
   async getNetwork(endpointId: string, networkId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/networks/${networkId}`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/networks/${networkId}`);
   }
 
   async getImages(endpointId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/images/json`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/images/json`);
   }
 
   async getImage(endpointId: string, imageId: string): Promise<any> {
-    return this.makeRequest(`/api/endpoints/${endpointId}/docker/images/${imageId}/json`);
+    return this.makeRequest(`/api/endpoints/${endpointId}/docker/v1.41/images/${imageId}/json`);
   }
 
-  // @ts-expect-error - Reserved for future use
-  private async _makePostRequest(endpoint: string, body?: any): Promise<any> {
+  private async makePostRequest(endpoint: string, body?: any): Promise<any> {
+    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    const url = `${this.host}${normalizedEndpoint}`;
+
+    const headers: Record<string, string> = {
+      "X-API-Key": this.apiKey,
+      "Content-Type": "application/json",
+    };
+
+    let requestBody: string;
+    if (body !== undefined && body !== null) {
+      requestBody = JSON.stringify(body);
+    } else {
+      requestBody = "{}";
+    }
+
     try {
-      const response = await fetch(`${this.host}${endpoint}`, {
+      const response = await fetch(url, {
         method: "POST",
-        headers: {
-          "X-API-Key": this.apiKey,
-          "Content-Type": "application/json",
-        },
-        body: body ? JSON.stringify(body) : undefined,
+        headers: headers,
+        body: requestBody,
       });
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.error(`Portainer API Error (POST ${endpoint}):`, errorText);
+
+        if (response.status === 401 || response.status === 403) {
+          console.error(`[PortainerClient] Authentication failed: ${endpoint}, Status: ${response.status}`);
+          throw new Error(`AUTHENTICATION_ERROR: Portainer API authentication failed. Please check your Portainer domain and API token in settings. Status: ${response.status}`);
+        }
+
+        if (response.status === 404) {
+          throw new Error(`NOT_FOUND_ERROR: Resource not found. Status: ${response.status}`);
+        }
+
+        console.error(`[PortainerClient] API Error (POST ${endpoint}): ${response.status}, Response: ${errorText.substring(0, 200)}`);
         throw new Error(`Portainer API Error: ${response.status} ${errorText}`);
       }
 
       const text = await response.text();
       return text ? JSON.parse(text) : {};
     } catch (error) {
-      console.error(`Error posting to ${endpoint}:`, error);
+      if (error instanceof Error && (error.message.includes("AUTHENTICATION_ERROR") || error.message.includes("NOT_FOUND_ERROR"))) {
+        throw error;
+      }
+
+      if (error instanceof TypeError && error.message.includes("fetch")) {
+        console.error(`[PortainerClient] Network error: Cannot connect to ${this.host}`);
+        throw new Error(`NETWORK_ERROR: Cannot connect to Portainer server at ${this.host}. Please check your Portainer domain configuration and network connection.`);
+      }
+
+      console.error(`[PortainerClient] Request error: ${endpoint}`, error);
       throw error;
     }
   }
 
-  // @ts-expect-error - Reserved for future use
-  private async _makeDeleteRequest(endpoint: string): Promise<any> {
+  private async makeDeleteRequest(endpoint: string): Promise<any> {
+    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    const url = `${this.host}${normalizedEndpoint}`;
+
     try {
-      const response = await fetch(`${this.host}${endpoint}`, {
+      const response = await fetch(url, {
         method: "DELETE",
         headers: {
           "X-API-Key": this.apiKey,
@@ -130,16 +162,87 @@ export class PortainerClient {
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.error(`Portainer API Error (DELETE ${endpoint}):`, errorText);
+
+        if (response.status === 401 || response.status === 403) {
+          console.error(`[PortainerClient] Authentication failed: ${endpoint}, Status: ${response.status}`);
+          throw new Error(`AUTHENTICATION_ERROR: Portainer API authentication failed. Please check your Portainer domain and API token in settings. Status: ${response.status}`);
+        }
+
+        if (response.status === 404) {
+          throw new Error(`NOT_FOUND_ERROR: Resource not found. Status: ${response.status}`);
+        }
+
+        console.error(`[PortainerClient] API Error (DELETE ${endpoint}): ${response.status}, Response: ${errorText.substring(0, 200)}`);
         throw new Error(`Portainer API Error: ${response.status} ${errorText}`);
       }
 
       const text = await response.text();
       return text ? JSON.parse(text) : {};
     } catch (error) {
-      console.error(`Error deleting ${endpoint}:`, error);
+      if (error instanceof Error && (error.message.includes("AUTHENTICATION_ERROR") || error.message.includes("NOT_FOUND_ERROR"))) {
+        throw error;
+      }
+
+      if (error instanceof TypeError && error.message.includes("fetch")) {
+        console.error(`[PortainerClient] Network error: Cannot connect to ${this.host}`);
+        throw new Error(`NETWORK_ERROR: Cannot connect to Portainer server at ${this.host}. Please check your Portainer domain configuration and network connection.`);
+      }
+
+      console.error(`[PortainerClient] Request error: ${endpoint}`, error);
       throw error;
     }
+  }
+
+  async startContainer(endpointId: string, containerId: string): Promise<any> {
+    return this.makePostRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/start`);
+  }
+
+  async stopContainer(endpointId: string, containerId: string, timeout?: number): Promise<any> {
+    const endpoint = `/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/stop${timeout ? `?t=${timeout}` : ""}`;
+    return this.makePostRequest(endpoint);
+  }
+
+  async restartContainer(endpointId: string, containerId: string, timeout?: number): Promise<any> {
+    const endpoint = `/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/restart${timeout ? `?t=${timeout}` : ""}`;
+    return this.makePostRequest(endpoint);
+  }
+
+  async killContainer(endpointId: string, containerId: string, signal?: string): Promise<any> {
+    const endpoint = `/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/kill${signal ? `?signal=${signal}` : ""}`;
+    return this.makePostRequest(endpoint);
+  }
+
+  async pauseContainer(endpointId: string, containerId: string): Promise<any> {
+    return this.makePostRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/pause`);
+  }
+
+  async unpauseContainer(endpointId: string, containerId: string): Promise<any> {
+    return this.makePostRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}/unpause`);
+  }
+
+  async removeContainer(endpointId: string, containerId: string, force?: boolean, volumes?: boolean): Promise<any> {
+    const params: string[] = [];
+    if (force) params.push("force=true");
+    if (volumes) params.push("v=true");
+    const query = params.length > 0 ? `?${params.join("&")}` : "";
+    return this.makeDeleteRequest(`/api/endpoints/${endpointId}/docker/v1.41/containers/${containerId}${query}`);
+  }
+
+  async connectContainerToNetwork(endpointId: string, networkId: string, containerId: string, aliases?: string[]): Promise<any> {
+    const body: any = {
+      Container: containerId,
+    };
+    if (aliases && aliases.length > 0) {
+      body.EndpointConfig = {
+        Aliases: aliases,
+      };
+    }
+    return this.makePostRequest(`/api/endpoints/${endpointId}/docker/v1.41/networks/${networkId}/connect`, body);
+  }
+
+  async removeVolume(endpointId: string, volumeName: string, force?: boolean): Promise<any> {
+    const query = force ? "?force=true" : "";
+    return this.makeDeleteRequest(`/api/endpoints/${endpointId}/docker/v1.41/volumes/${volumeName}${query}`);
   }
 }
 
@@ -345,6 +448,203 @@ export const getImageTool = ai.defineTool(
   }
 );
 
+export const startContainerTool = ai.defineTool(
+  {
+    name: "startContainer",
+    description: "Start a stopped container. Use this when user wants to start a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to start"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.startContainer(input.endpointId, input.containerId);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const stopContainerTool = ai.defineTool(
+  {
+    name: "stopContainer",
+    description: "Stop a running container gracefully. Use this when user wants to stop a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to stop"),
+      timeout: z.number().optional().describe("Timeout in seconds to wait for the container to stop before killing it"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.stopContainer(input.endpointId, input.containerId, input.timeout);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const restartContainerTool = ai.defineTool(
+  {
+    name: "restartContainer",
+    description: "Restart a container. Use this when user wants to restart a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to restart"),
+      timeout: z.number().optional().describe("Timeout in seconds to wait for the container to stop before killing it"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.restartContainer(input.endpointId, input.containerId, input.timeout);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const killContainerTool = ai.defineTool(
+  {
+    name: "killContainer",
+    description: "Kill a container immediately (force stop). This is a destructive action. Use this when user explicitly wants to force kill a container. WARNING: This action cannot be undone.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to kill"),
+      signal: z.string().optional().describe("Signal to send to the container (default: SIGKILL)"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.killContainer(input.endpointId, input.containerId, input.signal);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const pauseContainerTool = ai.defineTool(
+  {
+    name: "pauseContainer",
+    description: "Pause a running container. Use this when user wants to pause a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to pause"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.pauseContainer(input.endpointId, input.containerId);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const unpauseContainerTool = ai.defineTool(
+  {
+    name: "unpauseContainer",
+    description: "Unpause a paused container. Use this when user wants to unpause a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to unpause"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.unpauseContainer(input.endpointId, input.containerId);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const removeContainerTool = ai.defineTool(
+  {
+    name: "removeContainer",
+    description: "Remove (delete) a container. This is a destructive action that cannot be undone. WARNING: This will permanently delete the container. Use this ONLY when user explicitly confirms they want to delete a container.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
+      containerId: z.string().describe("The ID or name of the container to remove"),
+      force: z.boolean().optional().describe("Force removal even if container is running"),
+      volumes: z.boolean().optional().describe("Remove associated volumes"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.removeContainer(input.endpointId, input.containerId, input.force, input.volumes);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const connectContainerToNetworkTool = ai.defineTool(
+  {
+    name: "connectContainerToNetwork",
+    description: "Connect a container to a network. Use this when user wants to connect a container to a specific network.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the container and network are located"),
+      networkId: z.string().describe("The ID or name of the network to connect to"),
+      containerId: z.string().describe("The ID or name of the container to connect"),
+      aliases: z.array(z.string()).optional().describe("Network aliases for the container in this network"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.connectContainerToNetwork(input.endpointId, input.networkId, input.containerId, input.aliases);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+export const removeVolumeTool = ai.defineTool(
+  {
+    name: "removeVolume",
+    description: "Remove (delete) a volume. This is a destructive action that cannot be undone. WARNING: This will permanently delete the volume and all its data. Use this ONLY when user explicitly confirms they want to delete a volume.",
+    inputSchema: z.object({
+      userId: z.string().describe("The user ID to fetch Portainer config for"),
+      endpointId: z.string().describe("The ID of the endpoint where the volume is located"),
+      volumeName: z.string().describe("The name of the volume to remove"),
+      force: z.boolean().optional().describe("Force removal even if volume is in use"),
+    }),
+    outputSchema: z.any(),
+  },
+  async (input) => {
+    try {
+      const client = await getClientForUser(input.userId);
+      return await client.removeVolume(input.endpointId, input.volumeName, input.force);
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
 export const portainerTools = [
   getContainersTool,
   getContainerTool,
@@ -355,5 +655,14 @@ export const portainerTools = [
   getNetworkTool,
   getImagesTool,
   getImageTool,
+  startContainerTool,
+  stopContainerTool,
+  restartContainerTool,
+  killContainerTool,
+  pauseContainerTool,
+  unpauseContainerTool,
+  removeContainerTool,
+  connectContainerToNetworkTool,
+  removeVolumeTool,
 ];
 
