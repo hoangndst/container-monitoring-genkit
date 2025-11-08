@@ -1,0 +1,26 @@
+services:
+  portainer-genkit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: portainer-genkit
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST=0.0.0.0
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - PORTAINER_DOMAIN=${PORTAINER_DOMAIN}
+      - PORTAINER_TOKEN=${PORTAINER_TOKEN}
+      - PORTAINER_ENDPOINT_ID=${PORTAINER_ENDPOINT_ID}
+      - INITIAL_ADMIN_TELEGRAM_ID=${INITIAL_ADMIN_TELEGRAM_ID}
+    volumes:
+      - ./data:/app/lib/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

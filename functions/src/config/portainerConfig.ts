@@ -1,44 +1,41 @@
-import * as admin from "firebase-admin";
-
 export interface PortainerConfig {
   domain: string;
   token: string;
   userId: string;
+  endpointId?: string;
 }
 
 export async function getPortainerConfig(userId: string): Promise<PortainerConfig> {
-  const db = admin.firestore();
-  const configDoc = await db.collection("portainer_configs").doc(userId).get();
+  // Read Portainer configuration from environment variables
+  const domain = process.env.PORTAINER_DOMAIN;
+  const token = process.env.PORTAINER_TOKEN;
+  const endpointId = process.env.PORTAINER_ENDPOINT_ID;
 
-  if (!configDoc.exists) {
-    throw new Error(`Portainer config not found for user: ${userId}`);
+  if (!domain || !token) {
+    throw new Error(
+      `Portainer configuration missing. Please set PORTAINER_DOMAIN and PORTAINER_TOKEN environment variables.`
+    );
   }
 
-  const data = configDoc.data();
-  if (!data) {
-    throw new Error(`Portainer config data is empty for user: ${userId}`);
+  let normalizedDomain = domain.trim();
+  normalizedDomain = normalizedDomain.replace(/\/+$/, "");
+
+  if (!normalizedDomain.startsWith("http://") && !normalizedDomain.startsWith("https://")) {
+    throw new Error(
+      `Portainer domain must start with http:// or https://. Current value: ${normalizedDomain}`
+    );
   }
 
-  if (!data.domain || !data.token) {
-    throw new Error(`Portainer config missing required fields (domain or token) for user: ${userId}`);
-  }
+  const normalizedToken = token.trim();
 
-  let domain = (data.domain as string).trim();
-  domain = domain.replace(/\/+$/, "");
-
-  if (!domain.startsWith("http://") && !domain.startsWith("https://")) {
-    throw new Error(`Portainer domain must start with http:// or https:// for user: ${userId}`);
-  }
-
-  const token = (data.token as string).trim();
-
-  if (!token) {
-    throw new Error(`Portainer token is empty for user: ${userId}`);
+  if (!normalizedToken) {
+    throw new Error(`Portainer token is empty. Please set PORTAINER_TOKEN environment variable.`);
   }
 
   return {
-    domain: domain,
-    token: token,
+    domain: normalizedDomain,
+    token: normalizedToken,
     userId: userId,
+    endpointId: endpointId,
   };
 }

@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { ai } from "../config/ai";
-import { chatFlowInputSchema, Message } from "../schemas/message";
-import { portainerTools } from "../tools/portainer";
+import { chatFlowInputSchema, Message, ChatFlowInput } from "../schemas/message";
 import { getPortainerConfig } from "../config/portainerConfig";
 import { googleAI } from "@genkit-ai/googleai";
 import { buildSystemPrompt } from "../config/prompts";
+import { initializeAdminIfNeeded, getUserRole } from "../config/userRoles";
+import { getAllowedTools } from "../config/permissions";
+import { logger } from "../utils/logger";
 
 const MAX_HISTORY_LENGTH = 20;
 
@@ -44,20 +46,51 @@ export const chatFlow = ai.defineFlow(
     inputSchema: chatFlowInputSchema,
     outputSchema: z.string(),
   },
-  async (input, { sendChunk }) => {
+  async (input: ChatFlowInput, { sendChunk }: { sendChunk: (chunk: string) => void }) => {
     const { message, history = [], endpointId, userId } = input;
 
+    // Determine effective endpointId: use request value or fall back to environment variable
+    let effectiveEndpointId: string | undefined = endpointId;
+
     try {
-      await getPortainerConfig(userId);
+      // Initialize admin if needed (only runs once on first access)
+      await initializeAdminIfNeeded();
+      
+      // Get user role - if user not in database, reject access
+      const userRole = await getUserRole(userId);
+      
+      if (!userRole) {
+        const accessDeniedMessage = "❌ Yo bro, you're not authorized to use this system, no cap. " +
+          "You need to be added to the system first. Contact an admin, fam. 🔒";
+        
+        for (const char of accessDeniedMessage) {
+          sendChunk(char);
+        }
+        return accessDeniedMessage;
+      }
+      
+      // Filter tools based on permissions
+      const allowedTools = getAllowedTools(userRole);
+      
+      logger.debug('chatFlow', 'User permissions', {
+        userId,
+        role: userRole,
+        allowedToolsCount: allowedTools.length,
+      });
+
+      const config = await getPortainerConfig(userId);
+      
+      // Use endpointId from request, or fall back to environment variable
+      effectiveEndpointId = endpointId || config.endpointId;
 
       const prompt = buildPrompt(message, history);
 
-      const systemPrompt = buildSystemPrompt(endpointId, userId);
+      const systemPrompt = buildSystemPrompt(effectiveEndpointId, userId, userRole);
 
       const response = ai.generateStream({
         model: googleAI.model("gemini-2.5-flash"),
         prompt: prompt,
-        tools: portainerTools,
+        tools: allowedTools,
         system: systemPrompt,
       });
 
@@ -74,17 +107,17 @@ export const chatFlow = ai.defineFlow(
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
 
-      console.error("[chatFlow] Error occurred:", {
+      logger.error("chatFlow", "Error occurred", {
         message: errorMessage,
         stack: errorStack,
         userId,
-        endpointId,
+        endpointId: effectiveEndpointId,
       });
 
       if (errorMessage.includes("Portainer config") ||
         errorMessage.includes("not found") ||
         errorMessage.includes("missing required fields")) {
-        console.error("[chatFlow] Config error:", errorMessage);
+        logger.error("chatFlow", "Config error", error);
         const friendlyMessage = "⚠️ Portainer configuration not found or incomplete.\n\n" +
           "Please configure your Portainer settings:\n" +
           "1. Go to Settings in the app\n" +
@@ -98,7 +131,7 @@ export const chatFlow = ai.defineFlow(
       }
 
       if (errorMessage.includes("AUTHENTICATION_ERROR")) {
-        console.error("[chatFlow] Authentication error:", errorMessage);
+        logger.error("chatFlow", "Authentication error", error);
         const authMessage = "⚠️ Portainer authentication failed.\n\n" +
           "Please verify your settings:\n" +
           "1. Check that your Portainer domain is correct\n" +
@@ -113,7 +146,7 @@ export const chatFlow = ai.defineFlow(
       }
 
       if (errorMessage.includes("NETWORK_ERROR")) {
-        console.error("[chatFlow] Network error:", errorMessage);
+        logger.error("chatFlow", "Network error", error);
         const networkMessage = "⚠️ Cannot connect to Portainer server.\n\n" +
           "Please check:\n" +
           "1. Your Portainer domain configuration\n" +
@@ -126,7 +159,18 @@ export const chatFlow = ai.defineFlow(
         return networkMessage;
       }
 
-      console.error("[chatFlow] Unexpected error:", errorMessage, errorStack);
+      if (errorMessage.includes("PERMISSION_DENIED")) {
+        logger.warn("chatFlow", "Permission denied", { userId, error: errorMessage });
+        const permissionMessage = "❌ Yo bro, you don't have permission to do that, no cap. " +
+          "Check your role and try again, fam. 💡";
+
+        for (const char of permissionMessage) {
+          sendChunk(char);
+        }
+        return permissionMessage;
+      }
+
+      logger.error("chatFlow", "Unexpected error", error);
       const genericMessage = "⚠️ An error occurred while processing your request.\n\n" +
         "Please try:\n" +
         "1. Checking your Portainer configuration\n" +

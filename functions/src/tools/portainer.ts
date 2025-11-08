@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ai } from "../config/ai";
 import { PortainerConfig, getPortainerConfig } from "../config/portainerConfig";
+import { getUserRole } from "../config/userRoles";
+import { logger } from "../utils/logger";
 
 export class PortainerClient {
   private host: string;
@@ -27,7 +29,7 @@ export class PortainerClient {
         const errorText = await response.text();
 
         if (response.status === 401 || response.status === 403) {
-          console.error(`[PortainerClient] Authentication failed: ${endpoint}, Status: ${response.status}`);
+          logger.error("PortainerClient", `Authentication failed: ${endpoint}`, { status: response.status });
           throw new Error(`AUTHENTICATION_ERROR: Portainer API authentication failed. Please check your Portainer domain and API token in settings. Status: ${response.status}`);
         }
 
@@ -35,7 +37,7 @@ export class PortainerClient {
           throw new Error(`NOT_FOUND_ERROR: Resource not found. Status: ${response.status}`);
         }
 
-        console.error(`[PortainerClient] API Error: ${endpoint}, Status: ${response.status}, Response: ${errorText.substring(0, 200)}`);
+        logger.error("PortainerClient", `API Error: ${endpoint}`, { status: response.status, response: errorText.substring(0, 200) });
         throw new Error(`Portainer API Error: ${response.status} ${errorText}`);
       }
 
@@ -46,11 +48,11 @@ export class PortainerClient {
       }
 
       if (error instanceof TypeError && error.message.includes("fetch")) {
-        console.error(`[PortainerClient] Network error: Cannot connect to ${this.host}`);
+        logger.error("PortainerClient", `Network error: Cannot connect to ${this.host}`);
         throw new Error(`NETWORK_ERROR: Cannot connect to Portainer server at ${this.host}. Please check your Portainer domain configuration and network connection.`);
       }
 
-      console.error(`[PortainerClient] Request error: ${endpoint}`, error);
+      logger.error("PortainerClient", `Request error: ${endpoint}`, error);
       throw error;
     }
   }
@@ -118,7 +120,7 @@ export class PortainerClient {
         const errorText = await response.text();
 
         if (response.status === 401 || response.status === 403) {
-          console.error(`[PortainerClient] Authentication failed: ${endpoint}, Status: ${response.status}`);
+          logger.error("PortainerClient", `Authentication failed: ${endpoint}`, { status: response.status });
           throw new Error(`AUTHENTICATION_ERROR: Portainer API authentication failed. Please check your Portainer domain and API token in settings. Status: ${response.status}`);
         }
 
@@ -138,11 +140,11 @@ export class PortainerClient {
       }
 
       if (error instanceof TypeError && error.message.includes("fetch")) {
-        console.error(`[PortainerClient] Network error: Cannot connect to ${this.host}`);
+        logger.error("PortainerClient", `Network error: Cannot connect to ${this.host}`);
         throw new Error(`NETWORK_ERROR: Cannot connect to Portainer server at ${this.host}. Please check your Portainer domain configuration and network connection.`);
       }
 
-      console.error(`[PortainerClient] Request error: ${endpoint}`, error);
+      logger.error("PortainerClient", `Request error: ${endpoint}`, error);
       throw error;
     }
   }
@@ -164,7 +166,7 @@ export class PortainerClient {
         const errorText = await response.text();
 
         if (response.status === 401 || response.status === 403) {
-          console.error(`[PortainerClient] Authentication failed: ${endpoint}, Status: ${response.status}`);
+          logger.error("PortainerClient", `Authentication failed: ${endpoint}`, { status: response.status });
           throw new Error(`AUTHENTICATION_ERROR: Portainer API authentication failed. Please check your Portainer domain and API token in settings. Status: ${response.status}`);
         }
 
@@ -184,11 +186,11 @@ export class PortainerClient {
       }
 
       if (error instanceof TypeError && error.message.includes("fetch")) {
-        console.error(`[PortainerClient] Network error: Cannot connect to ${this.host}`);
+        logger.error("PortainerClient", `Network error: Cannot connect to ${this.host}`);
         throw new Error(`NETWORK_ERROR: Cannot connect to Portainer server at ${this.host}. Please check your Portainer domain configuration and network connection.`);
       }
 
-      console.error(`[PortainerClient] Request error: ${endpoint}`, error);
+      logger.error("PortainerClient", `Request error: ${endpoint}`, error);
       throw error;
     }
   }
@@ -263,6 +265,44 @@ async function getClientForUser(userId: string): Promise<PortainerClient> {
   return new PortainerClient(config);
 }
 
+// Helper function to check if user has permission
+async function checkUserPermission(
+  userId: string,
+  requiredRole?: "super_user" | "admin"
+): Promise<{ allowed: boolean; error?: string }> {
+  const userRole = await getUserRole(userId);
+  
+  // User must exist in database
+  if (!userRole) {
+    return {
+      allowed: false,
+      error: "PERMISSION_DENIED: User not found in system. You must be added to the system first.",
+    };
+  }
+  
+  // If no specific role required, any authenticated user can proceed
+  if (!requiredRole) {
+    return { allowed: true };
+  }
+  
+  // Check role requirement
+  if (requiredRole === "admin" && userRole !== "admin") {
+    return {
+      allowed: false,
+      error: "PERMISSION_DENIED: Admin role required.",
+    };
+  }
+  
+  if (requiredRole === "super_user" && userRole !== "super_user" && userRole !== "admin") {
+    return {
+      allowed: false,
+      error: "PERMISSION_DENIED: Super user or admin role required.",
+    };
+  }
+  
+  return { allowed: true };
+}
+
 export const getContainersTool = ai.defineTool(
   {
     name: "getContainers",
@@ -273,8 +313,14 @@ export const getContainersTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getContainers(input.endpointId);
     } catch (error) {
@@ -294,8 +340,14 @@ export const getContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getContainer(input.endpointId, input.containerId);
     } catch (error) {
@@ -315,8 +367,14 @@ export const getContainerStatsTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getContainerStats(input.endpointId, input.containerId);
     } catch (error) {
@@ -335,8 +393,14 @@ export const getVolumesTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getVolumes(input.endpointId);
     } catch (error) {
@@ -356,8 +420,14 @@ export const getVolumeTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getVolume(input.endpointId, input.volumeName);
     } catch (error) {
@@ -376,8 +446,14 @@ export const getNetworksTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getNetworks(input.endpointId);
     } catch (error) {
@@ -397,8 +473,14 @@ export const getNetworkTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getNetwork(input.endpointId, input.networkId);
     } catch (error) {
@@ -417,8 +499,14 @@ export const getImagesTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getImages(input.endpointId);
     } catch (error) {
@@ -438,8 +526,14 @@ export const getImageTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - user must exist in database
+      const permission = await checkUserPermission(input.userId);
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.getImage(input.endpointId, input.imageId);
     } catch (error) {
@@ -459,8 +553,14 @@ export const startContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.startContainer(input.endpointId, input.containerId);
     } catch (error) {
@@ -481,8 +581,14 @@ export const stopContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.stopContainer(input.endpointId, input.containerId, input.timeout);
     } catch (error) {
@@ -503,8 +609,14 @@ export const restartContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.restartContainer(input.endpointId, input.containerId, input.timeout);
     } catch (error) {
@@ -525,8 +637,14 @@ export const killContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.killContainer(input.endpointId, input.containerId, input.signal);
     } catch (error) {
@@ -546,8 +664,14 @@ export const pauseContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.pauseContainer(input.endpointId, input.containerId);
     } catch (error) {
@@ -567,8 +691,14 @@ export const unpauseContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.unpauseContainer(input.endpointId, input.containerId);
     } catch (error) {
@@ -590,8 +720,14 @@ export const removeContainerTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.removeContainer(input.endpointId, input.containerId, input.force, input.volumes);
     } catch (error) {
@@ -613,8 +749,14 @@ export const connectContainerToNetworkTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.connectContainerToNetwork(input.endpointId, input.networkId, input.containerId, input.aliases);
     } catch (error) {
@@ -635,8 +777,14 @@ export const removeVolumeTool = ai.defineTool(
     }),
     outputSchema: z.any(),
   },
-  async (input) => {
+  async (input: any) => {
     try {
+      // Check permission - super_user or admin required for write operations
+      const permission = await checkUserPermission(input.userId, "super_user");
+      if (!permission.allowed) {
+        return { error: permission.error };
+      }
+      
       const client = await getClientForUser(input.userId);
       return await client.removeVolume(input.endpointId, input.volumeName, input.force);
     } catch (error) {
@@ -644,6 +792,16 @@ export const removeVolumeTool = ai.defineTool(
     }
   }
 );
+
+// Export user management tools (will be filtered by permissions in chatFlow)
+export {
+  addUserTool,
+  removeUserTool,
+  addSuperUserTool,
+  removeSuperUserTool,
+  listUsersTool,
+  listSuperUsersTool,
+} from "./userManagement";
 
 export const portainerTools = [
   getContainersTool,
