@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ai } from "../config/ai";
 import { PortainerConfig, getPortainerConfig } from "../config/portainerConfig";
-import { getUserRole } from "../config/userRoles";
+import { UserRole, withAuthorization } from "../config/userRoles";
 import { logger } from "../utils/logger";
 
 export class PortainerClient {
@@ -248,16 +248,16 @@ export class PortainerClient {
   }
 }
 
-function formatToolError(error: unknown): string {
+function formatToolError(error: unknown): { success: boolean, error: string } {
   const errorMsg = error instanceof Error ? error.message : String(error);
 
   if (errorMsg.includes("AUTHENTICATION_ERROR")) {
-    return "ERROR: Portainer authentication failed. The user needs to check their Portainer domain and API token configuration in the app settings.";
+    return { success: false, error: "ERROR: Portainer authentication failed. The user needs to check their Portainer domain and API token configuration in the app settings." };
   }
   if (errorMsg.includes("NETWORK_ERROR")) {
-    return "ERROR: Cannot connect to Portainer server. The user needs to check their Portainer domain configuration and network connection.";
+    return { success: false, error: "ERROR: Cannot connect to Portainer server. The user needs to check their Portainer domain configuration and network connection." };
   }
-  return `Error: ${errorMsg}`;
+  return { success: false, error: `ERROR: ${errorMsg}` };
 }
 
 async function getClientForUser(userId: string): Promise<PortainerClient> {
@@ -265,42 +265,12 @@ async function getClientForUser(userId: string): Promise<PortainerClient> {
   return new PortainerClient(config);
 }
 
-// Helper function to check if user has permission
-async function checkUserPermission(
-  userId: string,
-  requiredRole?: "super_user" | "admin"
-): Promise<{ allowed: boolean; error?: string }> {
-  const userRole = await getUserRole(userId);
-  
-  // User must exist in database
-  if (!userRole) {
-    return {
-      allowed: false,
-      error: "PERMISSION_DENIED: User not found in system. You must be added to the system first.",
-    };
+async function getEndpointIdForUser(userId: string): Promise<string> {
+  const config = await getPortainerConfig(userId);
+  if (!config.endpointId) {
+    throw new Error("ENDPOINT_ID_MISSING: Portainer endpoint ID is not configured. Please set PORTAINER_ENDPOINT_ID environment variable.");
   }
-  
-  // If no specific role required, any authenticated user can proceed
-  if (!requiredRole) {
-    return { allowed: true };
-  }
-  
-  // Check role requirement
-  if (requiredRole === "admin" && userRole !== "admin") {
-    return {
-      allowed: false,
-      error: "PERMISSION_DENIED: Admin role required.",
-    };
-  }
-  
-  if (requiredRole === "super_user" && userRole !== "super_user" && userRole !== "admin") {
-    return {
-      allowed: false,
-      error: "PERMISSION_DENIED: Super user or admin role required.",
-    };
-  }
-  
-  return { allowed: true };
+  return config.endpointId;
 }
 
 export const getContainersTool = ai.defineTool(
@@ -309,20 +279,17 @@ export const getContainersTool = ai.defineTool(
     description: "Get all containers from a specific endpoint in Portainer. Returns a list of containers with basic information.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint to get containers from"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
-      // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getContainers(input.endpointId);
+      return await client.getContainers(endpointId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -335,7 +302,6 @@ export const getContainerTool = ai.defineTool(
     description: "Get detailed information about a specific container including configuration, state, networks, mounts, etc. Use this when user asks about details of a specific container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to get details for."),
     }),
     outputSchema: z.any(),
@@ -343,13 +309,11 @@ export const getContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getContainer(input.endpointId, input.containerId);
+      return await client.getContainer(endpointId, input.containerId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -362,7 +326,6 @@ export const getContainerStatsTool = ai.defineTool(
     description: "Get real-time statistics for a specific container including CPU usage, memory usage, network I/O, disk I/O. Use this when user asks about container performance, resource usage, or monitoring.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to get stats for"),
     }),
     outputSchema: z.any(),
@@ -370,13 +333,12 @@ export const getContainerStatsTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getContainerStats(input.endpointId, input.containerId);
+      return await client.getContainerStats(endpointId, input.containerId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -389,20 +351,18 @@ export const getVolumesTool = ai.defineTool(
     description: "Get all volumes from a specific endpoint in Portainer. Returns a list of volumes with basic information.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint to get volumes from"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getVolumes(input.endpointId);
+      return await client.getVolumes(endpointId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -415,7 +375,6 @@ export const getVolumeTool = ai.defineTool(
     description: "Get detailed information about a specific volume including mount point, driver, labels, options, etc. Use this when user asks about details of a specific volume.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the volume is located"),
       volumeName: z.string().describe("The name of the volume to get details for"),
     }),
     outputSchema: z.any(),
@@ -423,13 +382,12 @@ export const getVolumeTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getVolume(input.endpointId, input.volumeName);
+      return await client.getVolume(endpointId, input.volumeName);
     } catch (error) {
       return formatToolError(error);
     }
@@ -442,20 +400,17 @@ export const getNetworksTool = ai.defineTool(
     description: "Get all networks from a specific endpoint in Portainer. Returns a list of networks with basic information.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint to get networks from"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
-      // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getNetworks(input.endpointId);
+      return await client.getNetworks(endpointId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -468,7 +423,6 @@ export const getNetworkTool = ai.defineTool(
     description: "Get detailed information about a specific network including IPAM configuration, drivers, connected containers, etc. Use this when user asks about details of a specific network.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the network is located"),
       networkId: z.string().describe("The ID or name of the network to get details for"),
     }),
     outputSchema: z.any(),
@@ -476,13 +430,12 @@ export const getNetworkTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getNetwork(input.endpointId, input.networkId);
+      return await client.getNetwork(endpointId, input.networkId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -495,20 +448,18 @@ export const getImagesTool = ai.defineTool(
     description: "Get all images from a specific endpoint in Portainer. Returns a list of images with basic information.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint to get images from"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getImages(input.endpointId);
+      return await client.getImages(endpointId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -521,7 +472,6 @@ export const getImageTool = ai.defineTool(
     description: "Get detailed information about a specific image including layers, size, created date, tags, etc. Use this when user asks about details of a specific image.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the image is located"),
       imageId: z.string().describe("The ID of the image to get details for. Can be image ID or image name:tag"),
     }),
     outputSchema: z.any(),
@@ -529,13 +479,12 @@ export const getImageTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - user must exist in database
-      const permission = await checkUserPermission(input.userId);
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.getImage(input.endpointId, input.imageId);
+      return await client.getImage(endpointId, input.imageId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -548,7 +497,6 @@ export const startContainerTool = ai.defineTool(
     description: "Start a stopped container. Use this when user wants to start a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to start"),
     }),
     outputSchema: z.any(),
@@ -556,13 +504,12 @@ export const startContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can start containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.startContainer(input.endpointId, input.containerId);
+      return await client.startContainer(endpointId, input.containerId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -575,7 +522,6 @@ export const stopContainerTool = ai.defineTool(
     description: "Stop a running container gracefully. Use this when user wants to stop a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to stop"),
       timeout: z.number().optional().describe("Timeout in seconds to wait for the container to stop before killing it"),
     }),
@@ -584,13 +530,12 @@ export const stopContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can stop containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.stopContainer(input.endpointId, input.containerId, input.timeout);
+      return await client.stopContainer(endpointId, input.containerId, input.timeout);
     } catch (error) {
       return formatToolError(error);
     }
@@ -603,7 +548,6 @@ export const restartContainerTool = ai.defineTool(
     description: "Restart a container. Use this when user wants to restart a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to restart"),
       timeout: z.number().optional().describe("Timeout in seconds to wait for the container to stop before killing it"),
     }),
@@ -612,13 +556,12 @@ export const restartContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can restart containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.restartContainer(input.endpointId, input.containerId, input.timeout);
+      return await client.restartContainer(endpointId, input.containerId, input.timeout);
     } catch (error) {
       return formatToolError(error);
     }
@@ -631,7 +574,6 @@ export const killContainerTool = ai.defineTool(
     description: "Kill a container immediately (force stop). This is a destructive action. Use this when user explicitly wants to force kill a container. WARNING: This action cannot be undone.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to kill"),
       signal: z.string().optional().describe("Signal to send to the container (default: SIGKILL)"),
     }),
@@ -640,13 +582,12 @@ export const killContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can kill containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.killContainer(input.endpointId, input.containerId, input.signal);
+      return await client.killContainer(endpointId, input.containerId, input.signal);
     } catch (error) {
       return formatToolError(error);
     }
@@ -659,7 +600,6 @@ export const pauseContainerTool = ai.defineTool(
     description: "Pause a running container. Use this when user wants to pause a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to pause"),
     }),
     outputSchema: z.any(),
@@ -667,13 +607,12 @@ export const pauseContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can pause containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.pauseContainer(input.endpointId, input.containerId);
+      return await client.pauseContainer(endpointId, input.containerId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -686,7 +625,6 @@ export const unpauseContainerTool = ai.defineTool(
     description: "Unpause a paused container. Use this when user wants to unpause a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to unpause"),
     }),
     outputSchema: z.any(),
@@ -694,13 +632,12 @@ export const unpauseContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can unpause containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.unpauseContainer(input.endpointId, input.containerId);
+      return await client.unpauseContainer(endpointId, input.containerId);
     } catch (error) {
       return formatToolError(error);
     }
@@ -713,7 +650,6 @@ export const removeContainerTool = ai.defineTool(
     description: "Remove (delete) a container. This is a destructive action that cannot be undone. WARNING: This will permanently delete the container. Use this ONLY when user explicitly confirms they want to delete a container.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container is located"),
       containerId: z.string().describe("The ID or name of the container to remove"),
       force: z.boolean().optional().describe("Force removal even if container is running"),
       volumes: z.boolean().optional().describe("Remove associated volumes"),
@@ -723,13 +659,12 @@ export const removeContainerTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can remove containers."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.removeContainer(input.endpointId, input.containerId, input.force, input.volumes);
+      return await client.removeContainer(endpointId, input.containerId, input.force, input.volumes);
     } catch (error) {
       return formatToolError(error);
     }
@@ -742,7 +677,6 @@ export const connectContainerToNetworkTool = ai.defineTool(
     description: "Connect a container to a network. Use this when user wants to connect a container to a specific network.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the container and network are located"),
       networkId: z.string().describe("The ID or name of the network to connect to"),
       containerId: z.string().describe("The ID or name of the container to connect"),
       aliases: z.array(z.string()).optional().describe("Network aliases for the container in this network"),
@@ -752,13 +686,12 @@ export const connectContainerToNetworkTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can connect containers to networks."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.connectContainerToNetwork(input.endpointId, input.networkId, input.containerId, input.aliases);
+      return await client.connectContainerToNetwork(endpointId, input.networkId, input.containerId, input.aliases);
     } catch (error) {
       return formatToolError(error);
     }
@@ -771,7 +704,6 @@ export const removeVolumeTool = ai.defineTool(
     description: "Remove (delete) a volume. This is a destructive action that cannot be undone. WARNING: This will permanently delete the volume and all its data. Use this ONLY when user explicitly confirms they want to delete a volume.",
     inputSchema: z.object({
       userId: z.string().describe("The user ID to fetch Portainer config for"),
-      endpointId: z.string().describe("The ID of the endpoint where the volume is located"),
       volumeName: z.string().describe("The name of the volume to remove"),
       force: z.boolean().optional().describe("Force removal even if volume is in use"),
     }),
@@ -780,47 +712,14 @@ export const removeVolumeTool = ai.defineTool(
   async (input: any) => {
     try {
       // Check permission - super_user or admin required for write operations
-      const permission = await checkUserPermission(input.userId, "super_user");
-      if (!permission.allowed) {
-        return { error: permission.error };
-      }
-      
+      const permission = await withAuthorization(input.userId, UserRole.SUPER_USER);
+      if (!permission) return formatToolError(new Error("PERMISSION_DENIED: Only super_user or admin can remove volumes."));
+
+      const endpointId = await getEndpointIdForUser(input.userId);
       const client = await getClientForUser(input.userId);
-      return await client.removeVolume(input.endpointId, input.volumeName, input.force);
+      return await client.removeVolume(endpointId, input.volumeName, input.force);
     } catch (error) {
       return formatToolError(error);
     }
   }
 );
-
-// Export user management tools (will be filtered by permissions in chatFlow)
-export {
-  addUserTool,
-  removeUserTool,
-  addSuperUserTool,
-  removeSuperUserTool,
-  listUsersTool,
-  listSuperUsersTool,
-} from "./userManagement";
-
-export const portainerTools = [
-  getContainersTool,
-  getContainerTool,
-  getContainerStatsTool,
-  getVolumesTool,
-  getVolumeTool,
-  getNetworksTool,
-  getNetworkTool,
-  getImagesTool,
-  getImageTool,
-  startContainerTool,
-  stopContainerTool,
-  restartContainerTool,
-  killContainerTool,
-  pauseContainerTool,
-  unpauseContainerTool,
-  removeContainerTool,
-  connectContainerToNetworkTool,
-  removeVolumeTool,
-];
-

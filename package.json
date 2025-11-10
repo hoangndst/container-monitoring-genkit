@@ -1,22 +1,19 @@
 {
-  "name": "functions",
+  "name": "danchoicloud-genkit",
   "scripts": {
     "lint": "eslint 'src/**/*.{js,ts}'",
     "lint:fix": "eslint 'src/**/*.{js,ts}' --fix",
     "build": "tsc",
     "build:watch": "tsc --watch",
     "start": "node lib/server.js",
-    "dev": "tsx src/server.ts",
-    "serve": "npm run build && firebase emulators:start --only functions",
-    "shell": "npm run build && firebase functions:shell",
-    "deploy": "firebase deploy --only functions",
-    "logs": "firebase functions:log"
+    "dev": "tsx src/server.ts"
   },
   "engines": {
     "node": "22"
   },
   "main": "lib/server.js",
   "dependencies": {
+    "@genkit-ai/express": "^1.22.0",
     "@genkit-ai/google-genai": "^1.22.0",
     "@genkit-ai/googleai": "^1.21.0",
     "cors": "^2.8.5",
@@ -34,9 +31,6 @@
     "eslint": "^8.9.0",
     "eslint-config-google": "^0.14.0",
     "eslint-plugin-import": "^2.25.4",
-    "firebase-admin": "^12.6.0",
-    "firebase-functions": "^6.0.1",
-    "firebase-functions-test": "^3.1.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   },

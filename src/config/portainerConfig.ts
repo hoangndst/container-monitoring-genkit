@@ -1,3 +1,5 @@
+import { portainerDomain, portainerToken, portainerEndpointId } from "./secrets";
+
 export interface PortainerConfig {
   domain: string;
   token: string;
@@ -6,14 +8,13 @@ export interface PortainerConfig {
 }
 
 export async function getPortainerConfig(userId: string): Promise<PortainerConfig> {
-  // Read Portainer configuration from environment variables
-  const domain = process.env.PORTAINER_DOMAIN;
-  const token = process.env.PORTAINER_TOKEN;
-  const endpointId = process.env.PORTAINER_ENDPOINT_ID;
+  const domain = portainerDomain;
+  const token = portainerToken;
+  const endpointId = portainerEndpointId;
 
   if (!domain || !token) {
     throw new Error(
-      `Portainer configuration missing. Please set PORTAINER_DOMAIN and PORTAINER_TOKEN environment variables.`
+      "Portainer configuration missing. Please set PORTAINER_DOMAIN and PORTAINER_TOKEN environment variables."
     );
   }
 
@@ -29,7 +30,7 @@ export async function getPortainerConfig(userId: string): Promise<PortainerConfi
   const normalizedToken = token.trim();
 
   if (!normalizedToken) {
-    throw new Error(`Portainer token is empty. Please set PORTAINER_TOKEN environment variable.`);
+    throw new Error("Portainer token is empty. Please set PORTAINER_TOKEN environment variable.");
   }
 
   return {

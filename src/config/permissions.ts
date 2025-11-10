@@ -1,4 +1,6 @@
+import { UserRole } from "./userRoles";
 import {
+  // Portainer tools
   getContainersTool,
   getContainerTool,
   getContainerStatsTool,
@@ -17,14 +19,19 @@ import {
   removeContainerTool,
   connectContainerToNetworkTool,
   removeVolumeTool,
+  // User management tools
   addUserTool,
   removeUserTool,
   addSuperUserTool,
   removeSuperUserTool,
   listUsersTool,
-  listSuperUsersTool,
-} from "../tools/portainer";
-import { UserRole } from "./userRoles";
+  // Weather tools
+  getCurrentWeatherTool,
+  getForecastWeatherTool,
+  getHistoryWeatherTool,
+  getAstronomyTool,
+  getWeatherMapTileUrlTool,
+} from "../tools";
 
 // Read-only tools (available to all roles)
 const READ_ONLY_TOOLS = [
@@ -38,7 +45,11 @@ const READ_ONLY_TOOLS = [
   getImagesTool,
   getImageTool,
   listUsersTool,
-  listSuperUsersTool,
+  getCurrentWeatherTool,
+  getForecastWeatherTool,
+  getHistoryWeatherTool,
+  getAstronomyTool,
+  getWeatherMapTileUrlTool,
 ];
 
 // Write tools (super_user and admin only)
@@ -69,22 +80,21 @@ const ADMIN_MANAGEMENT_TOOLS = [
 export function getAllowedTools(userRole: UserRole) {
   // userRole must not be null - caller should check before calling this function
   const allowedTools = [];
-  
+
   // All roles (user, super_user, admin) get read-only tools (including list tools)
   allowedTools.push(...READ_ONLY_TOOLS);
-  
-  if (userRole === "super_user" || userRole === "admin") {
+
+  if (userRole === UserRole.SUPER_USER || userRole === UserRole.ADMIN) {
     // super_user and admin get write tools
     allowedTools.push(...WRITE_TOOLS);
     // super_user and admin get user management tools
     allowedTools.push(...USER_MANAGEMENT_TOOLS);
   }
-  
-  if (userRole === "admin") {
+
+  if (userRole === UserRole.ADMIN) {
     // Only admin gets admin management tools
     allowedTools.push(...ADMIN_MANAGEMENT_TOOLS);
   }
-  
   return allowedTools;
 }
 

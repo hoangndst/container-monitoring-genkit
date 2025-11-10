@@ -3,16 +3,19 @@ FROM node:22-slim
 WORKDIR /app
 
 # Copy package files
-COPY functions/package*.json ./
+COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --only=production
+# Install all dependencies (including dev dependencies for building)
+RUN npm ci
 
 # Copy source code
-COPY functions/ ./
+COPY . ./
 
 # Build TypeScript
 RUN npm run build
+
+# Remove dev dependencies to reduce image size (optional optimization)
+RUN npm prune --production
 
 # Create data directory for user roles (will be mounted as volume)
 RUN mkdir -p /app/lib/data && chmod 755 /app/lib/data
