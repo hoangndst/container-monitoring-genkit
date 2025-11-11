@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const messageSchema = z.object({
-  role: z.enum(["user", "assistant"]),
+  role: z.enum(["user", "model"]),
   content: z.string(),
 });
 
@@ -10,9 +10,7 @@ export type Message = z.infer<typeof messageSchema>;
 export const chatFlowInputSchema = z.object({
   message: z.string(),
   history: z.array(messageSchema).optional(),
-  endpointId: z.string().optional().describe("The currently selected Portainer endpoint ID"),
-  userId: z.string().describe("The Firebase user ID to fetch Portainer config from Firestore"),
+  userId: z.string().describe("The user ID to fetch Portainer config from database"),
 });
 
 export type ChatFlowInput = z.infer<typeof chatFlowInputSchema>;
-
