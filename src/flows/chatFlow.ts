@@ -4,15 +4,18 @@ import { chatFlowInputSchema, Message, ChatFlowInput } from "../schemas/message"
 import { getPortainerConfig } from "../config/portainerConfig";
 import { googleAI } from "@genkit-ai/googleai";
 import { buildSystemPrompt } from "../config/prompts";
-import { initializeAdminIfNeeded, getUserRole } from "../config/userRoles";
+import { initializeAdminIfNeeded, getUserRoleByPlatform } from "../config/userRoles";
 import { getAllowedTools } from "../config/permissions";
 import { logger } from "../utils/logger";
 import { GenerateOptions } from "@genkit-ai/ai";
+import { normalizeUsername, createUserId } from "../schemas/auth";
 
 const MAX_HISTORY_LENGTH = 20;
 const MODEL_NAME = "gemini-2.5-flash";
 
 interface ChatContext {
+  platform: string;
+  username: string;
   userId: string;
   userRole: "user" | "super_user" | "admin";
   effectiveEndpointId: string | undefined;
@@ -24,9 +27,6 @@ interface ErrorHandlerOptions {
   sendChunk?: (chunk: string) => void;
 }
 
-/**
- * Format message history for AI model consumption
- */
 function formatHistory(history: Message[]): GenerateOptions["messages"] {
   return history.slice(-MAX_HISTORY_LENGTH).map((msg) => ({
     role: msg.role,
@@ -34,19 +34,16 @@ function formatHistory(history: Message[]): GenerateOptions["messages"] {
   }));
 }
 
-/**
- * Shared helper to prepare chat context (auth, permissions, config)
- */
 async function prepareChatContext(
   input: ChatFlowInput
 ): Promise<ChatContext | { error: string }> {
-  const { userId } = input;
+  const { platform, username } = input;
+  const normalizedUsername = normalizeUsername(username);
+  const userId = createUserId(platform, normalizedUsername);
 
-  // Initialize admin if needed (only runs once on first access)
   await initializeAdminIfNeeded();
 
-  // Get user role - if user not in database, reject access
-  const userRole = await getUserRole(userId);
+  const userRole = await getUserRoleByPlatform(platform, normalizedUsername);
 
   if (!userRole) {
     return {
@@ -55,23 +52,25 @@ async function prepareChatContext(
     };
   }
 
-  // Filter tools based on permissions
   const allowedTools = getAllowedTools(userRole);
 
   logger.debug("chatFlow", "User permissions", {
+    platform,
+    username: normalizedUsername,
     userId,
     role: userRole,
     allowedToolsCount: allowedTools.length,
   });
 
-  const config = await getPortainerConfig(userId);
+  const config = await getPortainerConfig(platform, normalizedUsername);
 
-  // Use endpointId from environment variable via config
   const effectiveEndpointId = config.endpointId;
 
   const systemPrompt = await buildSystemPrompt(effectiveEndpointId, userId, userRole);
 
   return {
+    platform,
+    username: normalizedUsername,
     userId,
     userRole,
     effectiveEndpointId,
@@ -80,9 +79,6 @@ async function prepareChatContext(
   };
 }
 
-/**
- * Handle errors and return appropriate user-friendly messages
- */
 function handleError(
   error: unknown,
   userId: string,
@@ -138,7 +134,6 @@ function handleError(
       "4. If the problem persists, please contact support.";
   }
 
-  // Send chunk by chunk if streaming
   if (sendChunk) {
     for (const char of message) {
       sendChunk(char);
@@ -148,30 +143,22 @@ function handleError(
   return message;
 }
 
-/**
- * Send message character by character (for streaming error messages)
- */
 function sendMessageChunked(message: string, sendChunk: (chunk: string) => void): void {
   for (const char of message) {
     sendChunk(char);
   }
 }
 
-/**
- * Chat Flow - Non-streaming version (generate)
- * Returns complete response at once
- */
 export const chatFlow = ai.defineFlow(
   {
     name: "chatFlow",
     inputSchema: chatFlowInputSchema,
-    outputSchema: z.string(),
+    outputSchema: z.any(),
   },
   async (input: ChatFlowInput) => {
     const { message, history = [] } = input;
 
     try {
-      // Prepare context (auth, permissions, config)
       const contextResult = await prepareChatContext(input);
       if ("error" in contextResult) {
         return contextResult.error;
@@ -179,7 +166,6 @@ export const chatFlow = ai.defineFlow(
 
       const { allowedTools, systemPrompt } = contextResult;
 
-      // Generate complete response
       const response = await ai.generate({
         model: googleAI.model(MODEL_NAME),
         prompt: message,
@@ -188,22 +174,19 @@ export const chatFlow = ai.defineFlow(
         messages: formatHistory(history),
       });
 
-      return response.text || "";
+      return response.text;
     } catch (error) {
-      return handleError(error, input.userId);
+      const userId = createUserId(input.platform, normalizeUsername(input.username));
+      return handleError(error, userId);
     }
   },
 );
 
-/**
- * Chat Flow Stream - Streaming version (generateStream)
- * Streams response chunks as they are generated
- */
 export const chatFlowStream = ai.defineFlow(
   {
     name: "chatFlowStream",
     inputSchema: chatFlowInputSchema,
-    outputSchema: z.string(),
+    outputSchema: z.any(),
   },
   async (input: ChatFlowInput, { sendChunk }: { sendChunk: (chunk: string) => void }) => {
     const { message, history = [] } = input;
@@ -242,7 +225,8 @@ export const chatFlowStream = ai.defineFlow(
 
       return fullResponse;
     } catch (error) {
-      return handleError(error, input.userId, { sendChunk });
+      const userId = createUserId(input.platform, normalizeUsername(input.username));
+      return handleError(error, userId, { sendChunk });
     }
   },
 );
