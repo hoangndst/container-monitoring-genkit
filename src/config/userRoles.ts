@@ -1,6 +1,6 @@
-import * as fs from "fs/promises";
-import * as path from "path";
+import { getUserRole, createUser } from "../database/models/user";
 import { logger } from "../utils/logger";
+import { normalizeUsername } from "../schemas/auth";
 
 export enum UserRole {
   USER = "user",
@@ -8,143 +8,91 @@ export enum UserRole {
   ADMIN = "admin",
 }
 
-export interface UserData {
-  users: {
-    [telegramId: string]: {
-      role: UserRole;
-      createdAt: string;
-      createdBy: string | null;
-    };
-  };
+/**
+ * Get user role by platform and username
+ */
+export async function getUserRoleByPlatform(
+  platform: string,
+  username: string
+): Promise<UserRole | null> {
+  const normalizedUsername = normalizeUsername(username);
+  return getUserRole(platform, normalizedUsername);
 }
 
-const isDevelopment = __dirname.includes("/src/");
-const DATA_DIR = path.join(__dirname, isDevelopment ? "../../data" : "../data");
-const USERS_FILE = path.join(DATA_DIR, "users.json");
-
-export function getUsersFilePath(): string {
-  return USERS_FILE;
-}
-
-export async function ensureDataDirectory(): Promise<void> {
-  try {
-    await fs.access(DATA_DIR);
-  } catch {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-  }
-}
-
-export async function readUsersFile(): Promise<UserData> {
-  await ensureDataDirectory();
-
-  try {
-    const content = await fs.readFile(USERS_FILE, "utf-8");
-    const data = JSON.parse(content) as UserData;
-
-    // Validate structure
-    if (!data.users || typeof data.users !== "object") {
-      return { users: {} };
-    }
-
-    return data;
-  } catch (error) {
-    // File doesn't exist or is invalid, return empty structure
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { users: {} };
-    }
-    throw error;
-  }
-}
-
-export async function writeUsersFile(data: UserData): Promise<void> {
-  await ensureDataDirectory();
-
-  // Atomic write: write to temp file then rename
-  const tempFile = `${USERS_FILE}.tmp`;
-  const content = JSON.stringify(data, null, 2);
-
-  try {
-    await fs.writeFile(tempFile, content, "utf-8");
-    await fs.rename(tempFile, USERS_FILE);
-  } catch (error) {
-    // Clean up temp file if rename fails
-    try {
-      await fs.unlink(tempFile);
-    } catch {
-      // Ignore cleanup errors
-    }
-    throw error;
-  }
-}
-
-export async function getUserRole(userId: string): Promise<UserRole | null> {
-  const data = await readUsersFile();
-  const user = data.users[userId];
-  return user?.role || null;
-}
-
+/**
+ * Set user role
+ */
 export async function setUserRole(
-  userId: string,
+  platform: string,
+  username: string,
   role: UserRole,
   createdBy: string
 ): Promise<void> {
-  const data = await readUsersFile();
+  const normalizedUsername = normalizeUsername(username);
 
-  data.users[userId] = {
-    role,
-    createdAt: new Date().toISOString(),
-    createdBy: createdBy || null,
-  };
+  // Check if user exists
+  const existingRole = getUserRole(platform, normalizedUsername);
 
-  await writeUsersFile(data);
-}
-
-export async function removeUser(userId: string): Promise<void> {
-  const data = await readUsersFile();
-
-  if (data.users[userId]) {
-    delete data.users[userId];
-    await writeUsersFile(data);
+  if (existingRole) {
+    // Update existing user
+    const { updateUserRole } = await import("../database/models/user.js");
+    updateUserRole(platform, normalizedUsername, role, createdBy);
+  } else {
+    // Create new user
+    createUser({
+      platform,
+      username: normalizedUsername,
+      role,
+      created_by: createdBy,
+    });
   }
 }
 
-export async function listUsers(
-  role?: UserRole
-): Promise<Array<{ userId: string; role: UserRole }>> {
-  const data = await readUsersFile();
-  const users = Object.entries(data.users)
-    .filter(([_, user]) => !role || user.role === role)
-    .map(([userId, user]) => ({
-      userId,
-      role: user.role,
-    }));
-
-  return users;
+/**
+ * Remove user
+ */
+export async function removeUser(platform: string, username: string): Promise<void> {
+  const normalizedUsername = normalizeUsername(username);
+  const { deleteUser } = await import("../database/models/user.js");
+  deleteUser(platform, normalizedUsername);
 }
 
-// Helper function to normalize username (remove @ if present)
-function normalizeUsername(username: string): string {
-  return username.startsWith("@") ? username.substring(1) : username;
+/**
+ * List users
+ */
+export async function listUsers(role?: UserRole) {
+  const { listUsers: dbListUsers } = await import("../database/models/user.js");
+  return dbListUsers(role);
 }
 
+/**
+ * Initialize admin user if needed
+ */
 export async function initializeAdminIfNeeded(): Promise<void> {
-  const data = await readUsersFile();
+  const { listUsers } = await import("../database/models/user.js");
+  const users = listUsers();
 
-  // Check if there are any users
-  const hasUsers = Object.keys(data.users).length > 0;
-
-  if (!hasUsers) {
+  if (users.length === 0) {
     const adminTelegramId = process.env.INITIAL_ADMIN_TELEGRAM_ID;
 
     if (adminTelegramId) {
-      // Normalize username (remove @ if present)
       const normalizedUsername = normalizeUsername(adminTelegramId);
-      await setUserRole(normalizedUsername, UserRole.ADMIN, "system");
-      logger.info("userRoles", `Initialized admin user: @${normalizedUsername}`);
+      createUser({
+        platform: "telegram",
+        username: normalizedUsername,
+        role: UserRole.ADMIN,
+        created_by: "system",
+      });
+      logger.info(
+        "userRoles",
+        `Initialized admin user: telegram:@${normalizedUsername}`
+      );
     } else {
       logger.warn(
         "userRoles",
-        "No users found and INITIAL_ADMIN_TELEGRAM_ID not set. Please set INITIAL_ADMIN_TELEGRAM_ID environment variable (Telegram username, e.g., hoangndst or @hoangndst) or manually create admin user."
+        "No users found and INITIAL_ADMIN_TELEGRAM_ID not set. " +
+        "Please set INITIAL_ADMIN_TELEGRAM_ID environment variable " +
+        "(Telegram username, e.g., hoangndst or @hoangndst) or manually create admin user."
       );
     }
   }
@@ -157,8 +105,15 @@ const ROLE_HIERARCHY: Record<UserRole, number> = {
   [UserRole.ADMIN]: 3,
 };
 
-export async function withAuthorization(userId: string, requiredRole: UserRole): Promise<boolean> {
-  const userRole = await getUserRole(userId);
+/**
+ * Check if user has required role level
+ */
+export async function withAuthorization(
+  platform: string,
+  username: string,
+  requiredRole: UserRole
+): Promise<boolean> {
+  const userRole = getUserRole(platform, username);
   if (!userRole) {
     return false; // User not found in system
   }

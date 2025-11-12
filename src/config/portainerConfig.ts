@@ -3,11 +3,12 @@ import { portainerDomain, portainerToken, portainerEndpointId } from "./secrets"
 export interface PortainerConfig {
   domain: string;
   token: string;
-  userId: string;
+  platform: string;
+  username: string;
   endpointId?: string;
 }
 
-export async function getPortainerConfig(userId: string): Promise<PortainerConfig> {
+export async function getPortainerConfig(platform: string, username: string): Promise<PortainerConfig> {
   const domain = portainerDomain;
   const token = portainerToken;
   const endpointId = portainerEndpointId;
@@ -36,7 +37,8 @@ export async function getPortainerConfig(userId: string): Promise<PortainerConfi
   return {
     domain: normalizedDomain,
     token: normalizedToken,
-    userId: userId,
+    platform: platform,
+    username: username,
     endpointId: endpointId,
   };
 }

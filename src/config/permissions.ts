@@ -1,4 +1,5 @@
 import { UserRole } from "./userRoles";
+import { getAllowedToolsForRole } from "../database/models/toolPermission";
 import {
   // Portainer tools
   getContainersTool,
@@ -33,68 +34,46 @@ import {
   getWeatherMapTileUrlTool,
 } from "../tools";
 
-// Read-only tools (available to all roles)
-const READ_ONLY_TOOLS = [
-  getContainersTool,
-  getContainerTool,
-  getContainerStatsTool,
-  getVolumesTool,
-  getVolumeTool,
-  getNetworksTool,
-  getNetworkTool,
-  getImagesTool,
-  getImageTool,
-  listUsersTool,
-  getCurrentWeatherTool,
-  getForecastWeatherTool,
-  getHistoryWeatherTool,
-  getAstronomyTool,
-  getWeatherMapTileUrlTool,
-];
+// Map tool names to tool instances
+const TOOL_MAP: Record<string, any> = {
+  getContainers: getContainersTool,
+  getContainer: getContainerTool,
+  getContainerStats: getContainerStatsTool,
+  getVolumes: getVolumesTool,
+  getVolume: getVolumeTool,
+  getNetworks: getNetworksTool,
+  getNetwork: getNetworkTool,
+  getImages: getImagesTool,
+  getImage: getImageTool,
+  startContainer: startContainerTool,
+  stopContainer: stopContainerTool,
+  restartContainer: restartContainerTool,
+  killContainer: killContainerTool,
+  pauseContainer: pauseContainerTool,
+  unpauseContainer: unpauseContainerTool,
+  removeContainer: removeContainerTool,
+  connectContainerToNetwork: connectContainerToNetworkTool,
+  removeVolume: removeVolumeTool,
+  addUser: addUserTool,
+  removeUser: removeUserTool,
+  addSuperUser: addSuperUserTool,
+  removeSuperUser: removeSuperUserTool,
+  listUsers: listUsersTool,
+  getCurrentWeather: getCurrentWeatherTool,
+  getForecastWeather: getForecastWeatherTool,
+  getHistoryWeather: getHistoryWeatherTool,
+  getAstronomy: getAstronomyTool,
+  getWeatherMapTileUrl: getWeatherMapTileUrlTool,
+};
 
-// Write tools (super_user and admin only)
-const WRITE_TOOLS = [
-  startContainerTool,
-  stopContainerTool,
-  restartContainerTool,
-  killContainerTool,
-  pauseContainerTool,
-  unpauseContainerTool,
-  removeContainerTool,
-  connectContainerToNetworkTool,
-  removeVolumeTool,
-];
+/**
+ * Get all allowed tools for a user role
+ */
+export function getAllowedTools(userRole: UserRole): any[] {
+  const allowedToolNames = getAllowedToolsForRole(userRole);
+  const allowedTools = allowedToolNames
+    .map((toolName) => TOOL_MAP[toolName])
+    .filter((tool) => tool !== undefined);
 
-// User management tools (super_user and admin)
-const USER_MANAGEMENT_TOOLS = [
-  addUserTool,
-  removeUserTool,
-];
-
-// Admin management tools (admin only)
-const ADMIN_MANAGEMENT_TOOLS = [
-  addSuperUserTool,
-  removeSuperUserTool,
-];
-
-export function getAllowedTools(userRole: UserRole) {
-  // userRole must not be null - caller should check before calling this function
-  const allowedTools = [];
-
-  // All roles (user, super_user, admin) get read-only tools (including list tools)
-  allowedTools.push(...READ_ONLY_TOOLS);
-
-  if (userRole === UserRole.SUPER_USER || userRole === UserRole.ADMIN) {
-    // super_user and admin get write tools
-    allowedTools.push(...WRITE_TOOLS);
-    // super_user and admin get user management tools
-    allowedTools.push(...USER_MANAGEMENT_TOOLS);
-  }
-
-  if (userRole === UserRole.ADMIN) {
-    // Only admin gets admin management tools
-    allowedTools.push(...ADMIN_MANAGEMENT_TOOLS);
-  }
   return allowedTools;
 }
-

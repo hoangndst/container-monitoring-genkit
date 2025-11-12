@@ -106,8 +106,9 @@ export async function buildSystemPrompt(
   if (userId) {
     contextParts.push(
       "=== USER CONTEXT ===",
-      `IMPORTANT: All tool calls MUST include userId parameter: "${userId}"`,
-      "Every tool requires userId as the first parameter."
+      `IMPORTANT: All tool calls MUST include platform and username parameters.`,
+      `User ID: "${userId}" (format: platform:username)`,
+      "Every tool requires platform and username as parameters."
     );
   }
 

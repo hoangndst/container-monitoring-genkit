@@ -3,6 +3,7 @@ import { WeatherConfig, getWeatherConfig } from "../config/weatherConfig";
 import { logger } from "../utils/logger";
 import { ai } from "../config/ai";
 import { UserRole, withAuthorization } from "../config/userRoles";
+import { normalizeUsername } from "../schemas/auth";
 
 export class WeatherClient {
   private apiKey: string;
@@ -177,14 +178,16 @@ export const searchLocationTool = ai.defineTool(
     name: "searchLocation",
     description: "Search for a location by city name. Use this when user asks about weather of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       city: z.string().describe("The city name to search for"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return await client.searchLocation(input.city);
@@ -199,7 +202,8 @@ export const getCurrentWeatherTool = ai.defineTool(
     name: "getCurrentWeather",
     description: "Get the current weather for a specific city. Use this when user asks about weather of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       city: z.string().describe("The city name to get current weather for"),
       language: z.string().describe("The language to get current weather in. If not provided, use en (English) as default.").optional(),
     }),
@@ -207,7 +211,8 @@ export const getCurrentWeatherTool = ai.defineTool(
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return await client.getCurrentWeather(input.city, input.language ?? "en");
@@ -222,14 +227,16 @@ export const getForecastWeatherTool = ai.defineTool(
     name: "getForecastWeather",
     description: "Get the forecast weather for a specific city. Use this when user asks about weather of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       city: z.string().describe("The city name to get forecast weather for"),
     }),
     outputSchema: z.any(),
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return await client.getForecastWeather(input.city);
@@ -244,7 +251,8 @@ export const getHistoryWeatherTool = ai.defineTool(
     name: "getHistoryWeather",
     description: "Get the history weather for a specific city. Use this when user asks about weather of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       city: z.string().describe("The city name to get history weather for"),
       date: z.string().describe("The date to get history weather for. The date should be in the format YYYY-MM-DD. If not provided, use today's date as default.").optional(),
     }),
@@ -252,7 +260,8 @@ export const getHistoryWeatherTool = ai.defineTool(
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return await client.getHistoryWeather(input.city, new Date(input.date ?? new Date().toISOString().split("T")[0]));
@@ -267,7 +276,8 @@ export const getAstronomyTool = ai.defineTool(
     name: "getAstronomy",
     description: "Get the astronomy for a specific city. Use this when user asks about astronomy of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       city: z.string().describe("The city name to get astronomy for"),
       date: z.string().describe("The date to get astronomy for. The date should be in the format YYYY-MM-DD. If not provided, use today's date as default.").optional(),
     }),
@@ -275,7 +285,8 @@ export const getAstronomyTool = ai.defineTool(
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return await client.getAstronomy(input.city, new Date(input.date ?? new Date().toISOString().split("T")[0]));
@@ -290,7 +301,8 @@ export const getWeatherMapTileUrlTool = ai.defineTool(
     name: "getWeatherMapTileUrl",
     description: "Get the weather map tile URL for a specific city. Use this when user asks about weather map of a specific city.",
     inputSchema: z.object({
-      userId: z.string().describe("The user ID to fetch Weather config for"),
+      platform: z.string().describe("Platform identifier (e.g., 'telegram', 'discord')"),
+      username: z.string().describe("Username on the platform (without @ symbol)"),
       type: z.enum(["tmp2m", "precip", "pressure", "wind"]).describe("The type of weather map tile to get"),
       date: z.string().describe("The date to get weather map tile URL for. The date should be in the format YYYY-MM-DD. If not provided, use today's date as default.").optional(),
       hour: z.number().describe("The hour to get weather map tile URL for. The hour should be in the 24-hour format. If not provided, use current hour as default.").optional(),
@@ -301,7 +313,8 @@ export const getWeatherMapTileUrlTool = ai.defineTool(
   },
   async (input: any) => {
     try {
-      const permission = await withAuthorization(input.userId, UserRole.USER);
+      const normalizedUsername = normalizeUsername(input.username);
+      const permission = await withAuthorization(input.platform, normalizedUsername, UserRole.USER);
       if (!permission) return formatToolError(new Error("PERMISSION_DENIED: User not found in system. You must be added to the system first."));
       const client = new WeatherClient(getWeatherConfig());
       return client.getWeatherMapTileUrl(input.type, new Date(input.date ?? new Date().toISOString().split("T")[0]), input.hour ?? new Date().getUTCHours(), input.z ?? 10, input.x ?? 0, input.y ?? 0);
